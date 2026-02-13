@@ -1,0 +1,18 @@
+# Voice Call Agent – Python dependencies
+# Install: pip install -r requirements.txt
+
+# LLM (ONNX Qwen)
+onnxruntime-genai
+langchain-core
+
+# TTS
+piper-onnx
+
+# STT + real-time audio UI
+fastrtc
+
+# Utilities
+numpy
+jinja2
+emoji
+soundfile
