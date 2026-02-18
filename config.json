@@ -1,0 +1,6 @@
+{
+    "llm_path": "qwen_0.6b_4bit",
+    "piper_onnx_path": "piper_onnx/en_US-joe-medium.onnx",
+    "piper_config_path": "piper_onnx/en_US-joe-medium.onnx.json",
+    "system_prompt": "You are a helpful, concise, intelligent voice assistant.Give short, clear answers suitable for speech output.Avoid emojis and markdown symbols. "
+}

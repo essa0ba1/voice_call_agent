@@ -1,26 +1,29 @@
 # Voice Call Agent
 
-A **real-time voice assistant** that runs entirely on local ONNX models. Speak into your microphone, get transcribed with speech-to-text, receive a response from a local Qwen LLM, and hear the reply via Piper text-to-speech—all in a single streaming pipeline with a simple UI.
+A **real-time voice assistant** that runs entirely on local ONNX models. Speak into your microphone, get transcribed with speech-to-text, receive a response from a local Qwen LLM, and hear the reply via Piper text-to-speech—all in a single streaming pipeline with conversation memory and a simple UI.
 
 ## Features
 
 - **End-to-end voice pipeline**: Microphone → STT → LLM → TTS → speakers
 - **Fully local**: ONNX Runtime GenAI (Qwen), Piper ONNX TTS, and FastRTC STT—no cloud APIs required
+- **Conversation memory**: LangChain `ConversationBufferMemory` + `ChatPromptTemplate`; the LLM receives full history (user/assistant turns) so it can follow context across utterances
 - **Streaming TTS**: Sentence-by-sentence synthesis for lower perceived latency
-- **LangChain-compatible LLM**: `ONNXQwenLLM` wrapper with stop sequences and system prompt support
+- **LangChain-compatible LLM**: `ONNXQwenLLM` accepts both a **string** prompt and a **list of messages** (e.g. from memory), with stop sequences and configurable system prompt
 - **Simple UI**: FastRTC `Stream` for push-to-talk or continuous audio
 
 ## Architecture
 
 ```
 [Microphone] → STT (FastRTC) → [Text]
-                                    → LLM (ONNX Qwen) → [Response text]
+                                    → [History + new input] → LLM (ONNX Qwen) → [Response text]
                                     → TTS (Piper ONNX) → [Audio chunks] → [Speakers]
 ```
 
 - **STT**: `fastrtc.get_stt_model()` for speech-to-text
-- **LLM**: `onnx_llm.ONNXQwenLLM` — Qwen 0.6B 4-bit via ONNX Runtime GenAI
-- **TTS**: `PiperTTSModel` — Piper ONNX (e.g. `en_US-joe-medium`) with streaming
+- **LLM**: `onnx_llm.ONNXQwenLLM` — Qwen via ONNX Runtime GenAI. Supports:
+  - **String input**: single user message (optionally wrapped with system prompt)
+  - **Message list**: full conversation from `ChatPromptTemplate.format_messages(history=..., input=...)`; the model sees system prompt + prior turns + current user input
+- **TTS**: Piper ONNX (e.g. `en_US-joe-medium`) with streaming
 
 ## Prerequisites
 
@@ -48,8 +51,8 @@ A **real-time voice assistant** that runs entirely on local ONNX models. Speak i
 
 4. **Models** (must be present before running):
 
-   - **Qwen LLM**: Place the ONNX Qwen model (e.g. `qwen_0.6b_4bit`) so that the path points to the folder containing `model.onnx`, tokenizer files, and `chat_template.jinja`. You can export or download compatible ONNX Qwen models from [ONNX Model Zoo](https://github.com/microsoft/onnxruntime-genai/blob/main/docs/models.md) or similar sources.
-   - **Piper TTS**: The repo includes `piper_onnx/en_US-joe-medium.onnx` and its JSON config. To use another voice, set `PIPER_ONNX_PATH` (and optionally `PIPER_CONFIG_PATH`) as described in **Configuration** below.
+   - **Qwen LLM**: Place the ONNX Qwen model (e.g. `qwen_0.6b_4bit`) so that the path in `config.json` points to the folder containing `model.onnx`, tokenizer files, and `chat_template.jinja`. You can export or download compatible ONNX Qwen models from [ONNX Model Zoo](https://github.com/microsoft/onnxruntime-genai/blob/main/docs/models.md) or similar sources.
+   - **Piper TTS**: The repo includes `piper_onnx/en_US-joe-medium.onnx` and its JSON config. To use another voice, set the Piper paths in `config.json` (see **Configuration**).
 
 ## Usage
 
@@ -59,8 +62,7 @@ From the project root (with the virtual environment activated):
 python run_fastrtc.py
 ```
 
-- The FastRTC UI will launch. Use your microphone to speak; the agent will transcribe, run the query through the LLM, and play back the response with TTS.
-- Model paths and behavior can be changed via environment variables or by editing `config.py` (see **Configuration**).
+- The FastRTC UI will launch. Use your microphone to speak; the agent will transcribe, send **history + current input** to the LLM (so it remembers the conversation), and play back the response with TTS.
 
 ## Project Structure
 
@@ -68,33 +70,38 @@ python run_fastrtc.py
 voice_call_agent/
 ├── README.md
 ├── requirements.txt
-├── config.py           # Model path configuration (env: LLM_PATH, PIPER_ONNX_PATH, PIPER_CONFIG_PATH)
-├── run_fastrtc.py      # Entry point: STT → LLM → TTS pipeline and FastRTC Stream UI
-├── onnx_llm.py         # ONNXQwenLLM: LangChain-style wrapper for ONNX Runtime GenAI Qwen
+├── config.json         # Model paths and system prompt (see Configuration)
+├── config.py           # Loads config.json into LLM_PATH, PIPER_*, SYSTEM_PROMPT
+├── run_fastrtc.py      # Entry point: STT → memory + prompt → LLM → TTS pipeline and FastRTC Stream UI
+├── onnx_llm.py         # ONNXQwenLLM: LangChain LLM wrapper; accepts str or list of messages (memory-friendly)
 ├── piper_onnx/         # Piper ONNX TTS models (e.g. en_US-joe-medium)
-├── qwen_0.6b_4bit/    # ONNX Qwen LLM (model.onnx, tokenizer, chat_template.jinja)
-└── llm_play.ipynb     # Optional notebook for experimenting with the LLM
+├── qwen_0.6b_4bit/     # ONNX Qwen LLM (model.onnx, tokenizer, chat_template.jinja)
+└── llm_play.ipynb      # Optional notebook for experimenting with the LLM
 ```
 
 ## Configuration
 
-Model paths are configurable via **environment variables** (or by editing `config.py`):
+Settings are read from **`config.json`** in the project root. `config.py` loads them for use in `run_fastrtc.py` and the LLM.
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `LLM_PATH` | Directory containing Qwen ONNX model (`model.onnx`, tokenizer, `chat_template.jinja`) | `qwen_0.6b_4bit` |
-| `PIPER_ONNX_PATH` | Path to Piper `.onnx` file | `piper_onnx/en_US-joe-medium.onnx` |
-| `PIPER_CONFIG_PATH` | Path to Piper `.onnx.json` file | Derived from `PIPER_ONNX_PATH` (same base + `.onnx.json`) |
+| Key | Description | Example |
+|-----|-------------|---------|
+| `llm_path` | Directory containing Qwen ONNX model (`model.onnx`, tokenizer, `chat_template.jinja`) | `qwen_0.6b_4bit` |
+| `piper_onnx_path` | Path to Piper `.onnx` file | `piper_onnx/en_US-joe-medium.onnx` |
+| `piper_config_path` | Path to Piper `.onnx.json` config | `piper_onnx/en_US-joe-medium.onnx.json` |
+| `system_prompt` | Default persona/instructions for the voice assistant | Short, clear, speech-friendly text |
 
-Example (bash):
+Example `config.json`:
 
-```bash
-export LLM_PATH=/path/to/qwen_0.6b_4bit
-export PIPER_ONNX_PATH=/path/to/piper_onnx/en_US-ljspeech-high.onnx
-python run_fastrtc.py
+```json
+{
+  "llm_path": "qwen_0.6b_4bit",
+  "piper_onnx_path": "piper_onnx/en_US-joe-medium.onnx",
+  "piper_config_path": "piper_onnx/en_US-joe-medium.onnx.json",
+  "system_prompt": "You are a helpful, concise, intelligent voice assistant. Give short, clear answers suitable for speech output. Avoid emojis and markdown symbols."
+}
 ```
 
-- **System prompt / behavior**: Edit `DEFAULT_SYSTEM` in `onnx_llm.py` or the logic that builds the prompt passed to `llm._call()`.
+- **System prompt / behavior**: Edit `system_prompt` in `config.json`, or pass `system_prompt=...` when creating `ONNXQwenLLM` in code. When using conversation memory, the LLM automatically prepends this system message if the first message in the list is not already a system message.
 
 ## License
 
